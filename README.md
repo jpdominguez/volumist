@@ -109,6 +109,7 @@ Click the menu bar icon to see the apps that are playing audio, plus any app you
 | Sliders button | Opens the app's balance, leveling and equalizer. |
 | Output menu | Picks the device for this app, or **System Output** to follow macOS. |
 | Top slider | Sets the Mac's volume, the same as the keyboard keys. It is hidden for outputs with no volume control. |
+| Output volumes | With more than one output, a volume for each, plus a button to mute or unmute outputs that can be muted. |
 | Menu bar icon | Click to open the window. Scroll over it to change the current output's volume. |
 | Save as Preset | In the equalizer menu, once it matches no preset. Choose your preset to delete it from the same menu. |
 | Remember for each output | In the app's details. Volume, balance, leveling and equalizer then change with the output. |

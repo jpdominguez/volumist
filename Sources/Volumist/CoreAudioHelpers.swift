@@ -67,6 +67,24 @@ func writeSystemVolume(_ volume: Double, device: AudioObjectID) {
     AudioObjectSetPropertyData(device, &addr, 0, nil, UInt32(MemoryLayout<Float32>.size), &value)
 }
 
+/// The output's own mute, as with the keyboard's mute key. Nil for outputs that can't be muted.
+func readMute(_ device: AudioObjectID) -> Bool? {
+    var addr = address(kAudioDevicePropertyMute, scope: kAudioObjectPropertyScopeOutput)
+    guard AudioObjectHasProperty(device, &addr) else { return nil }
+    var settable = DarwinBoolean(false)
+    guard AudioObjectIsPropertySettable(device, &addr, &settable) == noErr, settable.boolValue else { return nil }
+    var value = UInt32(0)
+    var size = UInt32(MemoryLayout<UInt32>.size)
+    guard AudioObjectGetPropertyData(device, &addr, 0, nil, &size, &value) == noErr else { return nil }
+    return value != 0
+}
+
+func writeMute(_ muted: Bool, device: AudioObjectID) {
+    var addr = address(kAudioDevicePropertyMute, scope: kAudioObjectPropertyScopeOutput)
+    var value = UInt32(muted ? 1 : 0)
+    AudioObjectSetPropertyData(device, &addr, 0, nil, UInt32(MemoryLayout<UInt32>.size), &value)
+}
+
 var systemVolumeAddress: AudioObjectPropertyAddress {
     address(kAudioHardwareServiceDeviceProperty_VirtualMainVolume, scope: kAudioObjectPropertyScopeOutput)
 }
@@ -78,6 +96,7 @@ struct OutputLevel: Identifiable, Equatable {
     var volume: Double
     var isHardware: Bool // false for outputs without a volume of their own, such as many HDMI monitors
     var isCurrent: Bool  // the Mac's output right now
+    var isMuted: Bool? = nil // nil: the output has no mute of its own
 }
 
 struct OutputDevice: Identifiable, Equatable {
