@@ -212,9 +212,21 @@ struct MixerView: View {
                                                   set: { engine.setOutputVolume($0, for: output.id) }), in: 0...1)
                                 .controlSize(.small)
                                 .accessibilityLabel("Volume of \(output.name)")
-                            Text("\(Int((output.volume * 100).rounded()))%")
-                                .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                                .frame(width: 34, alignment: .trailing)
+                            Text(output.isMuted == true ? "Muted" : "\(Int((output.volume * 100).rounded()))%")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(output.isMuted == true ? Color.red : Color.secondary)
+                                .frame(width: 40, alignment: .trailing)
+                            Button { engine.toggleOutputMute(for: output.id) } label: {
+                                Image(systemName: output.isMuted == true ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                                    .font(.caption)
+                                    .frame(width: 18, height: 16)
+                                    .foregroundStyle(output.isMuted == true ? Color.red : Color.secondary)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .opacity(output.isMuted == nil ? 0 : 1) // keeps the sliders aligned
+                            .disabled(output.isMuted == nil)
+                            .accessibilityLabel(output.isMuted == true ? "Unmute \(output.name)" : "Mute \(output.name)")
                         }
                     }
                 }

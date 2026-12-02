@@ -276,7 +276,8 @@ final class AudioEngine: ObservableObject {
         _systemVolume = Published(initialValue: 0.6)
         _outputLevels = Published(initialValue: [
             OutputLevel(id: "Headphones", name: "Headphones", volume: 0.6, isHardware: true, isCurrent: true),
-            OutputLevel(id: "External Speakers", name: "External Speakers", volume: 0.8, isHardware: true, isCurrent: false),
+            OutputLevel(id: "External Speakers", name: "External Speakers", volume: 0.8, isHardware: true, isCurrent: false,
+                        isMuted: false),
             OutputLevel(id: "Display Audio", name: "Display Audio", volume: 1, isHardware: false, isCurrent: false),
         ])
         _devices = Published(initialValue: ["Headphones", "External Speakers", "Display Audio"].map {
@@ -391,7 +392,13 @@ final class AudioEngine: ObservableObject {
         guard !isPreview, let index = outputLevels.firstIndex(where: { $0.id == uid }) else { return }
         outputLevels[index].volume = volume
         if outputLevels[index].isHardware {
-            if let device = devices.first(where: { $0.id == uid }) { writeSystemVolume(volume, device: device.object) }
+            guard let device = devices.first(where: { $0.id == uid }) else { return }
+            writeSystemVolume(volume, device: device.object)
+            // Like the keyboard's volume keys: a silenced output would seem not to respond.
+            if outputLevels[index].isMuted == true {
+                writeMute(false, device: device.object)
+                outputLevels[index].isMuted = false
+            }
             return
         }
         softwareLevels[uid] = volume == 1 ? nil : volume
@@ -399,6 +406,13 @@ final class AudioEngine: ObservableObject {
             UserDefaults.standard.set(data, forKey: outputLevelsKey)
         }
         reconcile()
+    }
+
+    func toggleOutputMute(for uid: String) {
+        guard !isPreview, let index = outputLevels.firstIndex(where: { $0.id == uid }),
+              let muted = outputLevels[index].isMuted, let device = devices.first(where: { $0.id == uid }) else { return }
+        writeMute(!muted, device: device.object)
+        outputLevels[index].isMuted = !muted
     }
 
     /// For scrolling over the menu bar icon.
@@ -483,6 +497,7 @@ final class AudioEngine: ObservableObject {
     func setSystemVolume(_ volume: Double) {
         guard let volumeDevice else { return }
         writeSystemVolume(volume, device: volumeDevice)
+        if readMute(volumeDevice) == true { writeMute(false, device: volumeDevice) }
         systemVolume = volume
     }
 
@@ -764,7 +779,8 @@ final class AudioEngine: ObservableObject {
         let levels = fresh.map { device -> OutputLevel in
             let hardware = readSystemVolume(device.object)
             return OutputLevel(id: device.id, name: device.name, volume: hardware ?? softwareLevels[device.id] ?? 1,
-                               isHardware: hardware != nil, isCurrent: device.id == defaultOutputUID)
+                               isHardware: hardware != nil, isCurrent: device.id == defaultOutputUID,
+                               isMuted: hardware == nil ? nil : readMute(device.object))
         }
         if levels != outputLevels { outputLevels = levels }
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4.1
+
+- Each output shows when it is muted, with a button to mute or unmute it. An app sent to a muted output was silent
+  with no sign of why.
+- Changing an output's volume, from the window or by scrolling over the icon, unmutes it, as the keyboard keys do.
+
 ## 1.4.0
 
 - Scroll over the menu bar icon to change the volume of the Mac's current output.
