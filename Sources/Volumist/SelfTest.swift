@@ -265,13 +265,21 @@ enum SelfTest {
             row("Spotify", "/Applications/Spotify.app", 0.8, output: "External Speakers", lowered: true,
                 equalizer: Equalizer.presets[1].gains, balance: -0.2, secondOutput: "Display Audio"),
             row("VLC", "/Applications/VLC.app", 1),
-            row("Zoom", "/Applications/zoom.us.app", 1.25, neverLower: true),
+            row("Teams", "/Applications/Microsoft Teams.app", 1.25, neverLower: true),
             row("Discord", "/Applications/Discord.app", 0.8, muted: true),
-        ], output: "Headphones", call: "Zoom", expanded: "Spotify",
-           previewLevels: ["Spotify": 0.12, "VLC": 0.4, "Zoom": 0.6])
+        ], output: "Headphones", call: "Teams", expanded: "Spotify",
+           previewLevels: ["Spotify": 0.12, "VLC": 0.4, "Teams": 0.6])
         engine.showsWholeList = true
-
+        engine.setPreview(sounds: [RecentSound(id: "VLC", name: "VLC", icon: nil, started: Date(), isPlaying: true)],
+                          headphoneMute: nil, showsSounds: false)
         snapshot(MixerView(engine: engine), to: path)
+
+        engine.setPosition(SoundPosition(x: 0, y: 0.5), for: "Teams")
+        engine.setPosition(SoundPosition(x: -0.45, y: -0.65), for: "Spotify")
+        engine.setPosition(SoundPosition(x: 0.85, y: 0), for: "Discord")
+        engine.showsMap = true
+        let map = URL(fileURLWithPath: path).deletingLastPathComponent().appendingPathComponent("sound-map.png")
+        snapshot(MixerView(engine: engine), to: map.path)
         exit(0)
     }
 
@@ -315,6 +323,29 @@ enum SelfTest {
         details.namingPresetFor = "app"
         details.presetDraftName = "Headphones"
         snapshot(MixerView(engine: details), to: "\(folder)/each-output.png")
+
+        // Icons that every Mac has.
+        let names = ["Music", "FaceTime", "Safari", "Mail", "Podcasts"]
+        let sample = names.map { name in
+            let path = name == "Safari" ? "/Applications/Safari.app" : "/System/Applications/\(name).app"
+            return AudioApp(id: name, name: name, icon: NSWorkspace.shared.icon(forFile: path), isPlaying: true, volume: 1,
+                            isMuted: false, outputUID: nil, outputName: nil, outputMissing: false)
+        }
+        let around = AudioEngine(preview: sample, output: "Headphones", call: nil, expanded: nil, previewLevels: [:],
+                                 lowersInCalls: false)
+        around.setPosition(SoundPosition(x: 0, y: 0.45), for: "FaceTime")
+        around.setPosition(SoundPosition(x: -0.35, y: -0.7), for: "Music")
+        around.setPosition(SoundPosition(x: 0.85, y: 0.1), for: "Mail")
+        around.showsMap = true
+        snapshot(MixerView(engine: around), to: "\(folder)/map.png")
+        snapshot(MixerView(engine: around), to: "\(folder)/map-dark.png", appearance: .darkAqua)
+        around.showsMap = false
+        around.setPreview(sounds: sample.prefix(4).enumerated().map { index, app in
+            RecentSound(id: app.id, name: app.name, icon: app.icon, started: Date(timeIntervalSince1970: 1e9 - Double(index * 95)),
+                        isPlaying: index == 0, isMuted: index == 2)
+        }, headphoneMute: .init(output: "External Speakers", headphones: "pods", headphonesName: "AirPods", wereCurrent: true),
+           showsSounds: true)
+        snapshot(MixerView(engine: around), to: "\(folder)/sounds.png")
         exit(0)
     }
 
@@ -341,7 +372,8 @@ enum SelfTest {
 
             ## 1.3.0
 
-            - New thing.
+            - New thing, which
+              takes two lines.
             - Other thing.
 
             ## 1.2.1
@@ -369,7 +401,7 @@ enum SelfTest {
             ("downgrade", decide("1.3.0", "1.2.1", settings: true), .none),
         ]
         var report = "parsed: \(notes.map { "\($0.version):\($0.changes.count)" })\n"
-        var passed = notes.map(\.changes.count) == [2, 1, 1]
+        var passed = notes.map(\.changes.count) == [2, 1, 1] && notes[0].changes[0] == "New thing, which takes two lines."
         for (name, got, expected) in cases where got != expected {
             report += "launch screen, \(name): got \(got)\n"
             passed = false
@@ -479,6 +511,114 @@ enum SelfTest {
             passed = false
         }
         report += "scrolling: \(scrollResults.filter(\.1).count) of \(scrollResults.count) passed\n"
+
+        var guardResults = [(String, Bool)]()
+        var guarding = HeadphoneGuard()
+        var mutes = Set<String>()
+        var clock = Date(timeIntervalSince1970: 0)
+        let pods = ["pods": "AirPods"]
+        func step(_ headphones: [String: String], _ inUse: Set<String>, _ current: String?, after seconds: TimeInterval = 0.1,
+                  isEnabled: Bool = true) -> HeadphoneGuard.Action? {
+            clock += seconds
+            let action = guarding.update(isEnabled: isEnabled, headphones: headphones, inUse: inUse, current: current,
+                                         isMuted: mutes.contains, now: clock)
+            if case .mute(let output) = action { mutes.insert(output) }
+            if case .unmute(let output) = action { mutes.remove(output) }
+            return action
+        }
+        guardResults.append(("nothing while connected", step(pods, ["pods"], "pods") == nil))
+        guardResults.append(("waits for the new output", step([:], [], nil) == nil))
+        guardResults.append(("mutes it", step([:], ["speakers"], "speakers") == .mute("speakers")))
+        guardResults.append(("waits for the Mac to use them again", step(pods, ["speakers"], "speakers", after: 60) == nil))
+        guardResults.append(("unmutes when they return", step(pods, ["pods"], "pods") == .unmute("speakers")))
+        _ = step(pods, ["speakers"], "speakers") // the output changes first
+        guardResults.append(("output changes before they leave", step([:], ["speakers"], "speakers") == .mute("speakers")))
+        mutes = []
+        _ = step([:], ["speakers"], "speakers")
+        _ = step(pods, ["pods"], "pods")
+        guardResults.append(("respects unmuting by hand", guarding.muted == nil))
+        guardResults.append(("found after sleeping", step([:], ["speakers"], "speakers", after: 3600) == .mute("speakers")))
+        guardResults.append(("turning it off unmutes", step([:], ["speakers"], "speakers", isEnabled: false) == .unmute("speakers")))
+        _ = step(pods, ["speakers"], "speakers")
+        guardResults.append(("ignores unused headphones", step([:], ["speakers"], "speakers") == nil))
+        _ = step(pods, ["speakers", "pods"], "speakers")
+        guardResults.append(("covers an app sent to them", step([:], ["speakers"], "speakers") == .mute("speakers")))
+        guardResults.append(("whose return is enough", step(pods, ["speakers"], "speakers") == .unmute("speakers")))
+        _ = step(pods, ["pods"], "pods")
+        guardResults.append(("not if other headphones take over",
+                             step(["other": "Other"], ["other"], "other") == nil && guarding.muted == nil))
+        mutes = ["speakers"]
+        _ = step(pods, ["pods"], "pods")
+        guardResults.append(("leaves an earlier mute alone",
+                             step([:], ["speakers"], "speakers") == nil && step(pods, ["pods"], "pods") == nil))
+        for (name, ok) in guardResults where !ok {
+            report += "headphones, \(name): failed\n"
+            passed = false
+        }
+        report += "headphones: \(guardResults.filter(\.1).count) of \(guardResults.count) passed\n"
+
+        var historyResults = [(String, Bool)]()
+        var history = SoundHistory()
+        func app(_ name: String) -> AppIdentity { AppIdentity(key: name, name: name, icon: nil) }
+        history.update(playing: [app("a")], now: clock)
+        let firstStart = clock
+        history.update(playing: [], now: clock + 1)
+        historyResults.append(("remembers a sound that ended", history.sounds.map(\.id) == ["a"] && !history.sounds[0].isPlaying))
+        history.update(playing: [app("a")], now: clock + 3)
+        historyResults.append(("a short pause is the same sound", history.sounds[0].started == firstStart))
+        history.update(playing: [app("b")], now: clock + 4)
+        historyResults.append(("newest first", history.sounds.map(\.id) == ["b", "a"]))
+        history.update(playing: [app("a")], now: clock + 60)
+        historyResults.append(("a later sound moves up", history.sounds.map(\.id) == ["a", "b"]))
+        for index in 0..<9 { history.update(playing: [app("many\(index)")], now: clock + 100 + Double(index)) }
+        historyResults.append(("keeps the last ones", history.sounds.count == SoundHistory.limit && history.sounds[0].id == "many8"))
+        for (name, ok) in historyResults where !ok {
+            report += "recent sounds, \(name): failed\n"
+            passed = false
+        }
+        report += "recent sounds: \(historyResults.filter(\.1).count) of \(historyResults.count) passed\n"
+
+        var mapResults = [(String, Bool)]()
+        let mapEngine = AudioEngine(preview: ["One", "Two"].map {
+            AudioApp(id: $0, name: $0, icon: nil, isPlaying: true, volume: 1, isMuted: false, outputUID: nil,
+                     outputName: nil, outputMissing: false)
+        }, output: "Output", call: nil, expanded: nil, previewLevels: [:])
+        let map = SoundMap(engine: mapEngine, side: 300)
+        mapResults.append(("right of the map is right", (map.position(at: CGPoint(x: 260, y: 150))?.x ?? 0) > 0.6))
+        mapResults.append(("top of the map is in front", (map.position(at: CGPoint(x: 166, y: 40))?.y ?? 0) > 0.6))
+        mapResults.append(("the tray returns to normal", map.position(at: map.point(of: mapEngine.apps[1])) == nil))
+        mapResults.append(("stays out of the head", map.position(at: CGPoint(x: 166, y: 150)) == SoundPosition(x: 0, y: 0.25)))
+        let corner = map.position(at: .zero) ?? SoundPosition(x: 0, y: 0)
+        mapResults.append(("stays on the map", abs(corner.x * corner.x + corner.y * corner.y - 1) < 0.001))
+        mapEngine.setPosition(SoundPosition(x: -0.5, y: 0.5), for: "One")
+        let placed = map.position(at: map.point(of: mapEngine.apps[0]))
+        mapResults.append(("drawn where it is", abs((placed?.x ?? 0) + 0.5) < 0.001 && abs((placed?.y ?? 0) - 0.5) < 0.001))
+        var placedSetting = AudioEngine.Setting(position: corner)
+        mapResults.append(("goes through Volumist", !placedSetting.usesDefaultAudio))
+        placedSetting.sounds = [:]
+        placedSetting.switchSound(to: "headphones")
+        mapResults.append(("saved with the output", placedSetting.sounds?["headphones"]?.position == corner))
+        // The tallest the window gets, with many apps and everything open.
+        let crowd = AudioEngine(preview: (0..<30).map {
+            AudioApp(id: "\($0)", name: "App \($0)", icon: nil, isPlaying: true, volume: 1, isMuted: false, outputUID: nil,
+                     outputName: nil, outputMissing: false)
+        }, output: "Output", call: "Call", expanded: nil, previewLevels: [:])
+        crowd.setPreview(sounds: (0..<SoundHistory.limit).map {
+            RecentSound(id: "\($0)", name: "App \($0)", icon: nil, started: clock, isPlaying: false)
+        }, headphoneMute: .init(output: "External Speakers", headphones: "pods", headphonesName: "AirPods", wereCurrent: true),
+           showsSounds: true)
+        crowd.showsMap = true
+        let screenHeight = NSScreen.main?.visibleFrame.height ?? 0
+        let crowdHeight = NSHostingController(rootView: MixerView(engine: crowd))
+            .sizeThatFits(in: CGSize(width: 360, height: CGFloat.greatestFiniteMagnitude)).height
+        report += "tallest sound map: \(crowdHeight) of \(screenHeight)\n"
+        // On a very small screen the map stops shrinking, to stay usable.
+        mapResults.append(("fits on the screen", crowdHeight <= screenHeight || screenHeight < 850))
+        for (name, ok) in mapResults where !ok {
+            report += "sound map, \(name): failed\n"
+            passed = false
+        }
+        report += "sound map: \(mapResults.filter(\.1).count) of \(mapResults.count) passed\n"
 
         let controller = AppController(engine: engine)
         controller.install()

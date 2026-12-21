@@ -12,6 +12,11 @@ static const float level_gate = 0.003f;    // about -50 dBFS: below this, silenc
 static const float level_max_gain = 2.818f; // +9 dB
 static const float level_min_gain = 0.25f;  // -12 dB
 
+static const double head_radius = 0.0875; // meters
+static const double sound_speed = 343.0;
+static const double source_width = 25.0 * M_PI / 180.0; // from the center to each side of the stereo image
+enum { SPOT_LINE = 512, SPOT_MASK = SPOT_LINE - 1 }; // the longest delay is 126 samples, at 192 kHz
+
 typedef struct {
     double b0, b1, b2, a1, a2;
     int active;
@@ -20,6 +25,14 @@ typedef struct {
 typedef struct {
     Biquad bands[VM_EQ_BANDS];
 } EQSet;
+
+// What each ear hears of the two sides of an app's stereo image. Indexed by source and then ear, left first.
+typedef struct {
+    float delay[2][2]; // in samples
+    float shadow[2][2]; // gain of the high frequencies, which the head blocks
+    float gain;
+    float rear; // 0 in front or at the sides, 1 right behind
+} Spot;
 
 struct VMMixer {
     _Atomic float target;
@@ -47,6 +60,19 @@ struct VMMixer {
 
     double z1[VM_EQ_BANDS][2];
     double z2[VM_EQ_BANDS][2];
+
+    _Atomic int spot_enabled;
+    _Atomic float spot_x;
+    _Atomic float spot_y;
+    _Atomic float spot_rate;
+    float spot_wet;             // 0 is the original stereo, 1 is the placed sound
+    float spot_at[2];           // smoothed position
+    Spot spot;
+    float spot_line[2][SPOT_LINE];
+    UInt32 spot_index;
+    float spot_low[2];          // state of the filter that dulls sounds from behind
+    float spot_in[2][2];        // state of the head shadow filters, by source and ear
+    float spot_out[2][2];
 };
 
 enum { EQ_FRESH = 4, EQ_INDEX = 3 };
@@ -91,6 +117,35 @@ void vm_set_leveler(VMMixer *m, int enabled, double sample_rate) {
     atomic_store(&m->level_down, smoothing(0.02, sample_rate)); // fast, to catch a sudden loud sound
     atomic_store(&m->level_up, smoothing(2.0, sample_rate));    // slow, so that it doesn't pump
     atomic_store(&m->level_enabled, enabled);
+}
+
+void vm_set_position(VMMixer *m, int enabled, float x, float y, double sample_rate) {
+    atomic_store(&m->spot_x, x);
+    atomic_store(&m->spot_y, y);
+    atomic_store(&m->spot_rate, (float)sample_rate);
+    atomic_store(&m->spot_enabled, enabled);
+}
+
+// The spherical head model of Brown and Duda (1998): each ear hears a source later and duller the more
+// the head is in the way. A sphere sounds the same in front and behind, so `rear` tells them apart.
+static Spot make_spot(double x, double y, double sample_rate) {
+    Spot spot;
+    double angle = atan2(x, y); // 0 is the front, positive is right
+    double distance = fmin(sqrt(x * x + y * y), 1.0);
+    for (int source = 0; source < 2; source++) {
+        // The image faces the listener, so its sides don't swap when it is behind.
+        double side = angle + (source == 0 ? -1 : 1) * source_width * cos(angle);
+        for (int ear = 0; ear < 2; ear++) {
+            double toward = cos(side - (ear == 0 ? -M_PI_2 : M_PI_2));
+            double incidence = acos(fmax(fmin(toward, 1.0), -1.0));
+            double path = incidence < M_PI_2 ? -toward : incidence - M_PI_2;
+            spot.delay[source][ear] = (float)((1.0 + path) * head_radius / sound_speed * sample_rate);
+            spot.shadow[source][ear] = (float)(1.05 + 0.95 * cos(incidence * 1.2));
+        }
+    }
+    spot.gain = (float)pow(10.0, -12.0 * fmax(distance - 0.3, 0.0) / 20.0);
+    spot.rear = (float)fmax(-cos(angle), 0.0);
+    return spot;
 }
 
 float vm_eq_frequency(int band) { return eq_frequencies[band]; }
@@ -144,6 +199,83 @@ static inline float run_leveler(VMMixer *m, float energy, int enabled, float det
         m->level_gain += (wanted - m->level_gain) * (wanted < m->level_gain ? down : up);
     }
     return m->level_gain; // held during silence, so that the next sound doesn't jump
+}
+
+typedef struct {
+    Spot step; // added to the current spot every sample, to reach the new one by the end of the buffer
+    float wet_target;
+    float b0_scale, b0_offset, b1_offset, a1; // head shadow filter: b0 = shadow * scale + offset
+    float low;
+} SpotRamp;
+
+static SpotRamp prepare_spot(VMMixer *m, UInt32 frames) {
+    SpotRamp ramp = {0};
+    ramp.wet_target = atomic_load(&m->spot_enabled) ? 1.0f : 0.0f;
+    double rate = atomic_load(&m->spot_rate);
+    if (rate <= 0 || frames == 0) return ramp;
+    float x = atomic_load(&m->spot_x), y = atomic_load(&m->spot_y);
+    if (m->spot_wet == 0) { // starting: nothing to move from
+        m->spot_at[0] = x;
+        m->spot_at[1] = y;
+        m->spot = make_spot(x, y, rate);
+        memset(m->spot_line, 0, sizeof m->spot_line);
+        memset(m->spot_low, 0, sizeof m->spot_low);
+        memset(m->spot_in, 0, sizeof m->spot_in);
+        memset(m->spot_out, 0, sizeof m->spot_out);
+    }
+    float follow = (float)(1.0 - exp(-(double)frames / (0.03 * rate)));
+    m->spot_at[0] += (x - m->spot_at[0]) * follow;
+    m->spot_at[1] += (y - m->spot_at[1]) * follow;
+    Spot next = make_spot(m->spot_at[0], m->spot_at[1], rate);
+    for (int s = 0; s < 2; s++) {
+        for (int e = 0; e < 2; e++) {
+            ramp.step.delay[s][e] = (next.delay[s][e] - m->spot.delay[s][e]) / (float)frames;
+            ramp.step.shadow[s][e] = (next.shadow[s][e] - m->spot.shadow[s][e]) / (float)frames;
+        }
+    }
+    ramp.step.gain = (next.gain - m->spot.gain) / (float)frames;
+    ramp.step.rear = (next.rear - m->spot.rear) / (float)frames;
+
+    // (shadow * s + b) / (s + b), by the bilinear transform.
+    double b = 2.0 * sound_speed / head_radius, k = 2.0 * rate, scale = 1.0 / (k + b);
+    ramp.b0_scale = (float)(k * scale);
+    ramp.b0_offset = (float)(b * scale);
+    ramp.b1_offset = (float)(b * scale);
+    ramp.a1 = (float)((b - k) * scale);
+    ramp.low = (float)(1.0 - exp(-2.0 * M_PI * 3000.0 / rate));
+    return ramp;
+}
+
+static inline void run_spot(VMMixer *m, const SpotRamp *ramp, float *left, float *right) {
+    const float dry[2] = {*left, *right};
+    float ears[2] = {0, 0};
+    Spot *spot = &m->spot;
+    m->spot_index = (m->spot_index + 1) & SPOT_MASK;
+    for (int s = 0; s < 2; s++) {
+        m->spot_low[s] += (dry[s] - m->spot_low[s]) * ramp->low;
+        m->spot_line[s][m->spot_index] = dry[s] - 0.6f * spot->rear * (dry[s] - m->spot_low[s]);
+        for (int e = 0; e < 2; e++) {
+            spot->delay[s][e] += ramp->step.delay[s][e];
+            spot->shadow[s][e] += ramp->step.shadow[s][e];
+            float delay = fmaxf(spot->delay[s][e], 0.0f);
+            UInt32 whole = (UInt32)delay;
+            float part = delay - (float)whole;
+            float in = m->spot_line[s][(m->spot_index - whole) & SPOT_MASK] * (1.0f - part)
+                + m->spot_line[s][(m->spot_index - whole - 1) & SPOT_MASK] * part;
+            float shadow = spot->shadow[s][e] * ramp->b0_scale;
+            float out = (shadow + ramp->b0_offset) * in + (ramp->b1_offset - shadow) * m->spot_in[s][e]
+                - ramp->a1 * m->spot_out[s][e];
+            m->spot_in[s][e] = in;
+            m->spot_out[s][e] = out;
+            ears[e] += out;
+        }
+    }
+    spot->gain += ramp->step.gain;
+    spot->rear += ramp->step.rear;
+    m->spot_wet += (ramp->wet_target - m->spot_wet) * 0.002f;
+    float level = 0.5f * spot->gain; // both sources reach each ear
+    *left += (ears[0] * level - dry[0]) * m->spot_wet;
+    *right += (ears[1] * level - dry[1]) * m->spot_wet;
 }
 
 // Above 100 % the signal can exceed 1.0: compress it gently instead of clipping it.
@@ -212,6 +344,9 @@ OSStatus vm_ioproc(AudioObjectID device, const AudioTimeStamp *now,
         if (f < frames) frames = f;
     }
 
+    int placed = atomic_load(&m->spot_enabled) || m->spot_wet > 0;
+    SpotRamp spot_ramp = placed ? prepare_spot(m, frames) : (SpotRamp){0};
+
     for (UInt32 i = 0; i < frames; i++) {
         gain += (target - gain) * ramp;
         balance += (balance_target - balance) * 0.002f;
@@ -225,10 +360,12 @@ OSStatus vm_ioproc(AudioObjectID device, const AudioTimeStamp *now,
                                   level_detect, level_down, level_up);
         left *= level;
         right *= level;
+        float middle = 0.5f * (left + right);
+        if (placed) run_spot(m, &spot_ramp, &left, &right);
         float l = soft_limit(left * gain * (balance > 0 ? 1.0f - balance : 1.0f));
         float r = soft_limit(right * gain * (balance < 0 ? 1.0f + balance : 1.0f));
-        // A mono output has no sides, so balance must not change its level either.
-        float mono = soft_limit(0.5f * (left + right) * gain);
+        // A mono output has no sides, so neither balance nor position may change it.
+        float mono = soft_limit(middle * gain);
         peak = fmaxf(peak, fmaxf(fabsf(l), fabsf(r)));
 
         UInt32 channel = 0;
@@ -247,11 +384,19 @@ OSStatus vm_ioproc(AudioObjectID device, const AudioTimeStamp *now,
     m->output_gain[0] = first_gain;
     m->output_gain[1] = second_gain;
 
+    if (!atomic_load(&m->spot_enabled) && m->spot_wet < 0.0005f) m->spot_wet = 0;
+
     // Denormals are very slow on Intel, and decaying filter state ends up as denormals in silence.
     for (int i = 0; i < VM_EQ_BANDS; i++) {
         for (int c = 0; c < 2; c++) {
             if (fabs(m->z1[i][c]) < 1e-25) m->z1[i][c] = 0;
             if (fabs(m->z2[i][c]) < 1e-25) m->z2[i][c] = 0;
+        }
+    }
+    for (int s = 0; s < 2; s++) {
+        if (fabsf(m->spot_low[s]) < 1e-25f) m->spot_low[s] = 0;
+        for (int e = 0; e < 2; e++) {
+            if (fabsf(m->spot_out[s][e]) < 1e-25f) m->spot_out[s][e] = 0;
         }
     }
 

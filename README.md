@@ -46,6 +46,10 @@ your speakers while Zoom stays in your headphones.
   control of their own.
 - **Sound for each output**: an app can keep its own volume, balance, leveling and equalizer for your headphones and
   another set for your speakers, and switch by itself.
+- **Sound Map**: drag apps around you to choose where each one sounds from. Put a call in front and the music behind,
+  and it becomes easier to follow the voice. Made for headphones.
+- **Muted speakers when headphones disconnect**, so that nothing plays out loud in the office. Off by default.
+- **"What made that sound?"**: the last apps that played something, with the time and a button to mute each one.
 - **Scroll over the menu bar icon** to change the volume of the current output.
 - **Automatic lowering during calls**: music fades down when a call starts and back up when it ends. Choose how far
   it goes, what counts as a call, and which apps are left alone. Off by default.
@@ -55,7 +59,8 @@ your speakers while Zoom stays in your headphones.
 - **Groups helper processes**, so a browser appears as one row rather than one per process.
 - **No audio driver, kernel extension or virtual device.** Volumist uses Apple's Core Audio process taps.
 - **Stays out of the way**: apps with default settings don't pass through Volumist at all.
-- **Private**: no analytics, and audio is never recorded or stored. The only network request is the optional update
+- **Private**: no analytics, and audio is never recorded or stored. The list of recent sounds holds only app names and
+  times, and is gone when you quit. The only network request is the optional update
   check, which is off by default.
 - **Tiny**: a native Swift and C app of about 3 MB, with no dependencies.
 
@@ -98,7 +103,11 @@ open build/Volumist.app
 Click the menu bar icon to see the apps that are playing audio, plus any app you have already adjusted.
 
 <p align="center">
-  <img src="docs/screenshot.png" width="340" alt="Volumist menu bar window with a volume for each output, and separate volume sliders and output pickers for Spotify, VLC, Zoom and Discord">
+  <img src="docs/screenshot.png" width="340" alt="Volumist menu bar window with a volume for each output, and separate volume sliders and output pickers for Spotify, VLC, Teams and Discord">
+</p>
+
+<p align="center">
+  <img src="docs/sound-map.png" width="340" alt="Volumist's sound map: a head seen from above with Teams in front, Discord on the right and Spotify behind, and VLC in the tray of apps that sound as usual">
 </p>
 
 | Control | What it does |
@@ -113,6 +122,9 @@ Click the menu bar icon to see the apps that are playing audio, plus any app you
 | Menu bar icon | Click to open the window. Scroll over it to change the current output's volume. |
 | Save as Preset | In the equalizer menu, once it matches no preset. Choose your preset to delete it from the same menu. |
 | Remember for each output | In the app's details. Volume, balance, leveling and equalizer then change with the output. |
+| Sound Map | Shows the apps around you, seen from above. Drag them to place them, and back to the tray to return them to normal. |
+| What made that sound? | Lists the last apps that played something. |
+| Mute the speakers if headphones disconnect | Mutes the output that takes over, and unmutes it when the headphones return. |
 | Lower other apps during calls | Turns automatic lowering on or off. |
 | Lower to | How far apps go down during a call, relative to their own volume. |
 | Detect calls from | **Any app using the microphone**, or **Known call apps only**. |
@@ -131,6 +143,11 @@ To close the window, click anywhere else or press Escape. Quitting Volumist retu
 - When an adjusted app starts playing there can be a fraction of a second of silence. This is deliberate: the
   alternative is a burst at full volume.
 - Volumes are per app, not per browser tab.
+- The sound map places left, right and distance clearly. Front and behind are harder to tell apart, because Volumist
+  doesn't follow your head movements. Through speakers the effect is weak.
+- The list of recent sounds shows when an app opened its audio, and some do so without making a noise. Notification
+  sounds that macOS plays for an app appear as System Sounds.
+- If headphones disconnect while something plays, a brief moment may be heard before the speakers are muted.
 - Balance has no effect on mono outputs, such as Bluetooth headphones while their microphone is in use.
 - The 16 kHz equalizer band is skipped on outputs with a low sample rate, such as that same Bluetooth mode.
 - Calls are detected from microphone use, so dictating or recording in another app also counts unless you switch to

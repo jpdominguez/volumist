@@ -74,7 +74,99 @@ static void route(VMMixer *m, const UInt32 *channels, UInt32 buffers, double *rm
     free(output);
 }
 
+typedef struct {
+    double left, right; // RMS
+    int lag;            // samples by which the left ear hears it after the right one
+    double jump;        // the largest step between two samples
+} Heard;
+
+// Plays a tone at `hz`, or noise if 0, on both channels, and measures the last half second at each ear.
+static Heard hear(VMMixer *m, double hz, double seconds) {
+    enum { KEPT = RATE / 2 };
+    static float in[BLOCK * 2], out[BLOCK * 2], kept[2][KEPT];
+    AudioBufferList input = {1, {{2, sizeof in, in}}};
+    AudioBufferList output = {1, {{2, sizeof out, out}}};
+    AudioTimeStamp time = {0};
+    Heard heard = {0};
+    int blocks = (int)(seconds * RATE / BLOCK), total = blocks * BLOCK, n = 0;
+    double phase = 0;
+    float last = 0;
+    srand(1);
+    for (int b = 0; b < blocks; b++) {
+        for (int i = 0; i < BLOCK; i++, phase += 2 * M_PI * hz / RATE) {
+            float x = hz > 0 ? (float)(0.1 * sqrt(2.0) * sin(phase)) : 0.2f * ((float)rand() / (float)RAND_MAX - 0.5f);
+            in[i * 2] = in[i * 2 + 1] = x;
+        }
+        vm_ioproc(0, &time, &input, &time, &output, &time, m);
+        for (int i = 0; i < BLOCK; i++, n++) {
+            heard.jump = fmax(heard.jump, fabsf(out[i * 2] - last));
+            last = out[i * 2];
+            int k = n - (total - KEPT);
+            if (k >= 0) for (int c = 0; c < 2; c++) kept[c][k] = out[i * 2 + c];
+        }
+    }
+    double best = -1;
+    for (int lag = -40; lag <= 40; lag++) {
+        double sum = 0;
+        for (int i = 40; i < KEPT - 40; i++) sum += (double)kept[1][i] * kept[0][i + lag];
+        if (sum > best) { best = sum; heard.lag = lag; }
+    }
+    for (int i = 0; i < KEPT; i++) {
+        heard.left += (double)kept[0][i] * kept[0][i];
+        heard.right += (double)kept[1][i] * kept[1][i];
+    }
+    heard.left = sqrt(heard.left / KEPT);
+    heard.right = sqrt(heard.right / KEPT);
+    return heard;
+}
+
+static void test_position(void) {
+    VMMixer *m = vm_create(1);
+    vm_set_position(m, 1, 0.5f, 0, RATE);
+    Heard h = hear(m, 4000, 1);
+    expect("on the right: the right ear hears more treble", h.right / h.left, 3, 30);
+    h = hear(m, 0, 1);
+    expect("on the right: the left ear hears it later", h.lag, 25, 36);
+    vm_set_position(m, 1, -0.5f, 0, RATE);
+    h = hear(m, 4000, 1);
+    expect("moved to the left: the left ear hears more", h.left / h.right, 3, 30);
+
+    vm_set_position(m, 1, 0, 0.3f, RATE);
+    h = hear(m, 100, 1);
+    expect("in front: bass keeps its level", h.left, 0.095, 0.105);
+    expect("in front: the same in both ears", h.left / h.right, 0.999, 1.001);
+    Heard front = hear(m, 8000, 1);
+    vm_set_position(m, 1, 0, -0.3f, RATE);
+    Heard back = hear(m, 8000, 1);
+    expect("behind: treble is duller than in front", back.left / front.left, 0.3, 0.8);
+    vm_set_position(m, 1, 0, 1, RATE);
+    h = hear(m, 100, 1);
+    expect("far away: quieter", h.left, 0.036, 0.040);
+
+    vm_set_position(m, 0, 0, 1, RATE);
+    hear(m, 440, 1);
+    expect("back to normal: passes audio unchanged", play(m, 0.1, 1, 0.5), 0.0999, 0.1001);
+    vm_set_position(m, 1, 1, 0, RATE);
+    h = hear(m, 440, 1); // a 440 Hz sine moves at most 0.0081 per sample by itself
+    expect("placing it doesn't click", h.jump, 0, 0.012);
+    vm_destroy(m);
+
+    double rms[4];
+    m = vm_create(1);
+    vm_set_position(m, 1, 1, 0, RATE);
+    route(m, (UInt32[]){1}, 1, rms);
+    expect("a mono output ignores the position", rms[0], 0.099, 0.101);
+    vm_destroy(m);
+
+    m = vm_create(1);
+    vm_set_position(m, 1, 1, 0, 192000);
+    h = hear(m, 0, 1);
+    expect("192 kHz: the delay fits", h.left > 0 && h.left < 1, 1, 1);
+    vm_destroy(m);
+}
+
 int main(void) {
+    test_position();
     VMMixer *m = vm_create(1);
     expect("disabled: passes audio unchanged", play(m, 0.1, 1, 0.5), 0.0999, 0.1001);
     vm_destroy(m);

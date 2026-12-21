@@ -31,6 +31,10 @@ float vm_eq_frequency(int band);
 // Automatic volume leveling: raises quiet passages and lowers loud ones, up to +9 and -12 dB.
 void vm_set_leveler(VMMixer *mixer, int enabled, double sample_rate);
 
+// Places the app around the listener, for headphones. The listener is at (0, 0), x grows to the right and y to the
+// front, and the farthest distance is 1. When disabled, the audio keeps its original stereo.
+void vm_set_position(VMMixer *mixer, int enabled, float x, float y, double sample_rate);
+
 // The peak since the last call, after gain and limiting.
 float vm_take_peak(VMMixer *mixer);
 

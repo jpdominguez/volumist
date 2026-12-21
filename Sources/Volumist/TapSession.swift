@@ -20,9 +20,10 @@ final class TapSession {
     private var equalizer = [Float](repeating: 0, count: Int(VM_EQ_BANDS))
     private var sampleRate = 48_000.0
     private var levels = false
+    private var position: SoundPosition?
 
     init(processes: [AudioObjectID], gain: Float, balance: Float = 0, equalizer: [Float]? = nil,
-         leveler: Bool = false) throws {
+         leveler: Bool = false, position: SoundPosition? = nil) throws {
         self.processes = processes
         description = CATapDescription(stereoMixdownOfProcesses: processes)
         description.name = "Volumist"
@@ -39,6 +40,7 @@ final class TapSession {
         setBalance(balance)
         if let equalizer { setEqualizer(equalizer) }
         setLeveler(leveler)
+        setPosition(position)
     }
 
     deinit {
@@ -63,6 +65,14 @@ final class TapSession {
     func setLeveler(_ enabled: Bool) {
         levels = enabled
         vm_set_leveler(mixer, enabled ? 1 : 0, sampleRate)
+    }
+
+    /// Nil keeps the original stereo.
+    func setPosition(_ new: SoundPosition?) {
+        // Leaving the map fades from the last place it had.
+        let place = new ?? position ?? SoundPosition(x: 0, y: 1)
+        position = new
+        vm_set_position(mixer, new == nil ? 0 : 1, Float(place.x), Float(place.y), sampleRate)
     }
 
     /// The peak level since the last call, as heard: after gain and limiting.
@@ -108,6 +118,7 @@ final class TapSession {
         sampleRate = readValue(aggregateID, kAudioDevicePropertyNominalSampleRate, as: Float64(0)) ?? sampleRate
         setEqualizer(equalizer)
         setLeveler(levels)
+        setPosition(position)
 
         let active = readObjectList(aggregateID, kAudioAggregateDevicePropertyActiveSubDeviceList)
         guard active.count == wanted.count else {

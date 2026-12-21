@@ -112,11 +112,34 @@ to the target, because choosing another output must not overwrite what is saved 
 it with the target, so the sound also switches when a device connects or disconnects or the system output changes. With
 two outputs, the first one decides.
 
+## Sound map
+
+An app placed on the map is rendered for each ear with the spherical head model of Brown and Duda ("A Structural Model
+for Binaural Sound Synthesis", 1998). The two sides of its stereo image become two sources 25° from its center, and each
+ear hears each source through a delay of up to 0.66 ms and a first-order filter that dulls it as the head gets in the
+way. A sphere sounds the same in front and behind, so treble is lowered for sounds from behind. Distance lowers the
+level by up to 8.4 dB. It runs after the equalizer and leveling and before balance and gain.
+
+The position is smoothed over 30 ms and the model is evaluated once per buffer, with its values interpolated for each
+sample, so moving an app doesn't click. Mono outputs get the audio as it was before being placed. The position is part
+of what is remembered for each output.
+
+## Headphones and recent sounds
+
+`HeadphoneGuard` decides when to mute the output that takes over from headphones. Headphones are the devices that declare
+it in the terminal type of their stream or in their data source, so Bluetooth speakers don't count. macOS can change the
+output just before or just after the headphones leave the device list, so both orders are covered. The guard only
+unmutes what it muted, and forgets it if the user unmutes it first.
+
+`SoundHistory` keeps the last 6 apps that started playing. It reads the state that Core Audio publishes for each process
+and needs no tap, so it can't tell an app that is silent with its output open.
+
 ## Output volumes
 
 The window has a general volume for each output. Outputs with a volume of their own use it, whether or not they are the
 Mac's current output. For the rest, such as many HDMI monitors, Volumist lowers what it plays there through
-`vm_set_output_gains`, so any app playing on such an output gets a tap while its level is below 100%.
+`vm_set_output_gains`, so any app playing on such an output gets a tap while its level is below 100%. Outputs with no mute
+of their own are muted the same way. That mute isn't saved, and ends when Volumist quits.
 
 Scrolling over the menu bar icon changes the current output's volume. On macOS 27 the scroll events go to another
 process, not to the status item's window, so a global monitor watches them and acts only when the pointer is over the

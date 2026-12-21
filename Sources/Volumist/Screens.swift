@@ -14,6 +14,9 @@ struct ReleaseNotes: Identifiable, Equatable {
                 notes.append(ReleaseNotes(version: String(line.dropFirst(3))))
             } else if line.hasPrefix("- "), !notes.isEmpty {
                 notes[notes.count - 1].changes.append(String(line.dropFirst(2)))
+            } else if line.hasPrefix("  "), let last = notes.last?.changes.last { // a change on several lines
+                notes[notes.count - 1].changes[notes[notes.count - 1].changes.count - 1] =
+                    last + " " + line.trimmingCharacters(in: .whitespaces)
             }
         }
         return notes.filter { !$0.changes.isEmpty }

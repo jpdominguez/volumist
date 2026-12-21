@@ -26,6 +26,7 @@ struct AudioApp: Identifiable {
     var balance = 0.0        // -1 left, 1 right
     var equalizer = Equalizer.flat
     var levelsVolume = false // automatic leveling of loud and quiet passages
+    var position: SoundPosition? // on the sound map
     var soundOutputName: String? // remembers its sound for each output, and this is the current one
 }
 
@@ -143,6 +144,18 @@ final class AudioEngine: ObservableObject {
     /// The result of the Check Now button, shown until the window closes.
     @Published private(set) var updateCheckMessage: String?
     @Published var expandedApp: String?
+    @Published var showsMap = false
+    @Published private(set) var recentSounds: [RecentSound] = []
+    /// The sounds on show, fixed when the list opens so that rows don't move under the pointer.
+    @Published private(set) var shownSounds: [String]?
+    @Published private(set) var headphoneMute: HeadphoneGuard.Muted?
+    @Published var mutesWithoutHeadphones = false {
+        didSet {
+            guard !isPreview else { return }
+            UserDefaults.standard.set(mutesWithoutHeadphones, forKey: headphonesKey)
+            reconcile()
+        }
+    }
     @Published private(set) var savedPresets: [EqualizerPreset] = []
     /// The app whose equalizer is being saved as a preset, and the name typed so far.
     @Published var namingPresetFor: String?
@@ -186,6 +199,7 @@ final class AudioEngine: ObservableObject {
         var balance: Double?
         var equalizer: [Double]?
         var levelsVolume: Bool?
+        var position: SoundPosition?
     }
     struct Setting: Codable {
         var volume = 1.0
@@ -199,23 +213,27 @@ final class AudioEngine: ObservableObject {
         var balance: Double?
         var equalizer: [Double]?
         var levelsVolume: Bool?
+        var position: SoundPosition?
         var sounds: [String: Sound]? // by device UID. Nil: the same sound everywhere.
         var soundOutput: String?     // the output that the sound above belongs to
         var usesDefaultAudio: Bool {
             volume == 1 && !isMuted && outputUID == nil && secondOutputUID == nil && balance == nil
-                && equalizer == nil && levelsVolume == nil
+                && equalizer == nil && levelsVolume == nil && position == nil
         }
         var eqGains: [Float] { (equalizer ?? Equalizer.flat).map(Float.init) }
         var isEmpty: Bool { usesDefaultAudio && neverLower != true && sounds == nil }
         var gain: Float { isMuted ? 0 : Float(volume * volume) } // perceptual curve
 
         var sound: Sound {
-            get { Sound(volume: volume, balance: balance, equalizer: equalizer, levelsVolume: levelsVolume) }
+            get {
+                Sound(volume: volume, balance: balance, equalizer: equalizer, levelsVolume: levelsVolume, position: position)
+            }
             set {
                 volume = newValue.volume
                 balance = newValue.balance
                 equalizer = newValue.equalizer
                 levelsVolume = newValue.levelsVolume
+                position = newValue.position
             }
         }
 
@@ -250,6 +268,10 @@ final class AudioEngine: ObservableObject {
     private var failedOutputs: [String: [String]] = [:] // tried and refused: not retried until they change
     private var softwareLevels: [String: Double] = [:] // by device UID, for outputs without a volume of their own
     private let outputLevelsKey = "outputLevels"
+    private var softwareMutes = Set<String>() // by device UID, for outputs without a mute of their own
+    private var headphoneGuard = HeadphoneGuard()
+    private var history = SoundHistory()
+    private let headphonesKey = "mutesWithoutHeadphones"
     /// Diagnostics only: behaves as if this app had the microphone open.
     var simulatedCallApp: String? { didSet { reconcile() } }
     private var identities: [pid_t: AppIdentity] = [:]
@@ -294,6 +316,16 @@ final class AudioEngine: ObservableObject {
         outputLevels[index].volume = volume
     }
 
+    func setPreview(sounds: [RecentSound], headphoneMute: HeadphoneGuard.Muted?, showsSounds: Bool) {
+        guard isPreview else { return }
+        recentSounds = sounds
+        shownSounds = showsSounds ? sounds.map(\.id) : nil
+        self.headphoneMute = headphoneMute
+        if let output = headphoneMute?.output, let index = outputLevels.firstIndex(where: { $0.id == output }) {
+            outputLevels[index].isMuted = true
+        }
+    }
+
     func setPreview(updateCheckMessage message: String) {
         guard isPreview else { return }
         updateCheckMessage = message
@@ -334,6 +366,7 @@ final class AudioEngine: ObservableObject {
            let saved = try? JSONDecoder().decode([EqualizerPreset].self, from: data) {
             savedPresets = saved.filter { $0.gains.count == Equalizer.bandCount }
         }
+        _mutesWithoutHeadphones = Published(initialValue: UserDefaults.standard.bool(forKey: headphonesKey))
         _checksForUpdates = Published(initialValue: UserDefaults.standard.bool(forKey: updatesKey))
         if checksForUpdates { checkForUpdates() }
         updateTimer = Timer.scheduledTimer(withTimeInterval: 24 * 3600, repeats: true) { [weak self] _ in
@@ -399,11 +432,12 @@ final class AudioEngine: ObservableObject {
             writeSystemVolume(volume, device: device.object)
             // Like the keyboard's volume keys: a silenced output would seem not to respond.
             if outputLevels[index].isMuted == true {
-                writeMute(false, device: device.object)
-                outputLevels[index].isMuted = false
+                setOutputMuted(false, for: uid)
+                reconcile()
             }
             return
         }
+        softwareMutes.remove(uid)
         softwareLevels[uid] = volume == 1 ? nil : volume
         if let data = try? JSONEncoder().encode(softwareLevels) {
             UserDefaults.standard.set(data, forKey: outputLevelsKey)
@@ -412,10 +446,56 @@ final class AudioEngine: ObservableObject {
     }
 
     func toggleOutputMute(for uid: String) {
-        guard !isPreview, let index = outputLevels.firstIndex(where: { $0.id == uid }),
-              let muted = outputLevels[index].isMuted, let device = devices.first(where: { $0.id == uid }) else { return }
-        writeMute(!muted, device: device.object)
-        outputLevels[index].isMuted = !muted
+        guard !isPreview, let muted = outputLevels.first(where: { $0.id == uid })?.isMuted else { return }
+        setOutputMuted(!muted, for: uid)
+        reconcile()
+    }
+
+    /// Outputs without a mute of their own are muted by silencing what plays there.
+    private func setOutputMuted(_ muted: Bool, for uid: String) {
+        guard let device = devices.first(where: { $0.id == uid }) else { return }
+        if readMute(device.object) != nil {
+            writeMute(muted, device: device.object)
+        } else if muted {
+            softwareMutes.insert(uid)
+        } else {
+            softwareMutes.remove(uid)
+        }
+        if let index = outputLevels.firstIndex(where: { $0.id == uid }) { outputLevels[index].isMuted = muted }
+    }
+
+    private func isOutputMuted(_ uid: String) -> Bool {
+        guard let device = devices.first(where: { $0.id == uid }) else { return false }
+        return readMute(device.object) ?? softwareMutes.contains(uid)
+    }
+
+    /// Returns an output to unmute, which must wait until the apps have moved back to the headphones.
+    private func guardHeadphones(now: Date) -> String? {
+        let connected = Dictionary(devices.filter(\.isHeadphones).map { ($0.id, $0.name) }, uniquingKeysWith: { $1 })
+        let current = defaultOutputUID.flatMap { uid in devices.contains { $0.id == uid } ? uid : nil }
+        var inUse = Set(current.map { [$0] } ?? [])
+        for (id, group) in groups where group.isPlaying { inUse.formUnion(targetOutputs(for: settings[id] ?? Setting())) }
+        let action = headphoneGuard.update(isEnabled: mutesWithoutHeadphones, headphones: connected, inUse: inUse,
+                                           current: current, isMuted: isOutputMuted, now: now)
+        if headphoneGuard.muted != headphoneMute { headphoneMute = headphoneGuard.muted }
+        switch action {
+        case .mute(let uid): setOutputMuted(true, for: uid)
+        case .unmute(let uid): return uid
+        case nil: break
+        }
+        return nil
+    }
+
+    func showRecentSounds(_ show: Bool) { shownSounds = show ? recentSounds.map(\.id) : nil }
+
+    /// A nil `position` returns the app to its original stereo.
+    func setPosition(_ position: SoundPosition?, for id: String) {
+        if isPreview {
+            if let index = apps.firstIndex(where: { $0.id == id }) { apps[index].position = position }
+            return
+        }
+        guard position != settings[id]?.position else { return }
+        change(id) { $0.position = position }
     }
 
     /// For scrolling over the menu bar icon.
@@ -524,6 +604,8 @@ final class AudioEngine: ObservableObject {
             levels.levels = [:]
             updateCheckMessage = nil
             namingPresetFor = nil
+            showsMap = false
+            shownSounds = nil
         }
         reconcile()
     }
@@ -583,6 +665,7 @@ final class AudioEngine: ObservableObject {
         sessions[id]?.setBalance(Float(setting.balance ?? 0))
         sessions[id]?.setEqualizer(setting.eqGains)
         sessions[id]?.setLeveler(setting.levelsVolume == true)
+        sessions[id]?.setPosition(setting.position)
     }
 
     /// Runs on every pass because an app's output also changes by itself, when a device connects
@@ -616,6 +699,7 @@ final class AudioEngine: ObservableObject {
         let now = Date()
         for (id, group) in groups where group.isPlaying { lastPlayed[id] = now }
         refreshCall(now: now)
+        let outputToUnmute = guardHeadphones(now: now)
 
         var failure: String?
         for id in Set(groups.keys).union(sessions.keys) {
@@ -626,6 +710,7 @@ final class AudioEngine: ObservableObject {
             }
         }
         lastError = failure
+        if let outputToUnmute { setOutputMuted(false, for: outputToUnmute) }
         reconcileMeters()
         publish(now: now)
     }
@@ -657,7 +742,7 @@ final class AudioEngine: ObservableObject {
             meters[id] = nil // an app shouldn't have an unmuted tap alongside its muted one
             session = try TapSession(processes: group.processes, gain: setting.gain,
                                      balance: Float(setting.balance ?? 0), equalizer: setting.eqGains,
-                                     leveler: setting.levelsVolume == true)
+                                     leveler: setting.levelsVolume == true, position: setting.position)
             sessions[id] = session
         }
 
@@ -681,6 +766,7 @@ final class AudioEngine: ObservableObject {
 
     /// Same curve as the app volumes.
     private func softwareGain(_ uid: String) -> Float {
+        if softwareMutes.contains(uid) { return 0 }
         let level = Float(softwareLevels[uid] ?? 1)
         return level * level
     }
@@ -783,7 +869,8 @@ final class AudioEngine: ObservableObject {
             let hardware = readSystemVolume(device.object)
             return OutputLevel(id: device.id, name: device.name, volume: hardware ?? softwareLevels[device.id] ?? 1,
                                isHardware: hardware != nil, isCurrent: device.id == defaultOutputUID,
-                               isMuted: hardware == nil ? nil : readMute(device.object))
+                               isMuted: readMute(device.object)
+                                   ?? (permission == .granted ? softwareMutes.contains(device.id) : nil))
         }
         if levels != outputLevels { outputLevels = levels }
 
@@ -882,6 +969,14 @@ final class AudioEngine: ObservableObject {
     }
 
     private func publish(now: Date) {
+        history.update(playing: groups.values.filter(\.isPlaying).map(\.identity), now: now)
+        let sounds = history.sounds.map { sound in
+            var sound = sound
+            sound.isMuted = settings[sound.id]?.isMuted == true
+            return sound
+        }
+        if sounds != recentSounds { recentSounds = sounds }
+
         let visible = groups.compactMap { id, group -> AudioApp? in
             let setting = settings[id] ?? Setting()
             let recent = now.timeIntervalSince(lastPlayed[id] ?? .distantPast) < Self.listGrace
@@ -899,7 +994,7 @@ final class AudioEngine: ObservableObject {
                             mayEcho: targets.count > 1 && targets.contains(where: \.isBluetooth),
                             neverLower: setting.neverLower == true, isLowered: lowered.contains(id),
                             balance: setting.balance ?? 0, equalizer: setting.equalizer ?? Equalizer.flat,
-                            levelsVolume: setting.levelsVolume == true,
+                            levelsVolume: setting.levelsVolume == true, position: setting.position,
                             soundOutputName: setting.sounds == nil ? nil
                                 : devices.first { $0.id == setting.soundOutput }?.name ?? "this output")
         }
@@ -916,7 +1011,8 @@ final class AudioEngine: ObservableObject {
             && $0.secondOutputFailed == $1.secondOutputFailed && $0.isMono == $1.isMono && $0.mayEcho == $1.mayEcho
             && $0.neverLower == $1.neverLower && $0.isLowered == $1.isLowered
             && $0.balance == $1.balance && $0.equalizer == $1.equalizer
-            && $0.levelsVolume == $1.levelsVolume && $0.soundOutputName == $1.soundOutputName }) {
+            && $0.levelsVolume == $1.levelsVolume && $0.soundOutputName == $1.soundOutputName
+            && $0.position == $1.position }) {
             apps = sorted
         }
     }

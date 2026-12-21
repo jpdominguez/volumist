@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.5.0
+
+- Sound Map: place apps around you, so that a call sounds in front while the music stays behind. Made for headphones.
+- Mute the speakers if headphones disconnect, so that nothing plays out loud. They return to normal when the
+  headphones do. Off by default.
+- "What made that sound?" lists the last apps that played something, with the time and a button to mute each one.
+- Every output can be muted, including those with no mute of their own.
+- A single output with no volume control, such as an HDMI monitor, can now have its volume changed too.
+- Fixed What's New cutting off the longer changes.
+
 ## 1.4.1
 
 - Each output shows when it is muted, with a button to mute or unmute it. An app sent to a muted output was silent

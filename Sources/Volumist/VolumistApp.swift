@@ -197,10 +197,15 @@ struct MixerView: View {
                 Text(engine.outputName.isEmpty ? "No audio output" : engine.outputName)
                     .font(.callout).foregroundStyle(.secondary).lineLimit(1)
                 Spacer()
+                if !engine.apps.isEmpty, engine.permission == .granted {
+                    Button(engine.showsMap ? "Show List" : "Sound Map") { engine.showsMap.toggle() }
+                        .controlSize(.small)
+                }
             }
 
-            if engine.outputLevels.count > 1 {
-                VStack(spacing: 6) {
+            // A single output gets a row too if only Volumist can change its volume.
+            if engine.outputLevels.count > 1 || engine.systemVolume == nil && !engine.outputLevels.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
                     ForEach(engine.outputLevels) { output in
                         HStack(spacing: 8) {
                             Text(output.name).font(.caption)
@@ -229,16 +234,26 @@ struct MixerView: View {
                             .accessibilityLabel(output.isMuted == true ? "Unmute \(output.name)" : "Mute \(output.name)")
                         }
                     }
+                    headphoneNotice
                 }
                 Divider()
             } else if let volume = engine.systemVolume {
+                let output = engine.outputLevels.first
                 HStack(spacing: 8) {
-                    Image(systemName: "speaker.fill").font(.caption).foregroundStyle(.secondary)
+                    Button { if let output { engine.toggleOutputMute(for: output.id) } } label: {
+                        Image(systemName: output?.isMuted == true ? "speaker.slash.fill" : "speaker.fill").font(.caption)
+                            .foregroundStyle(output?.isMuted == true ? Color.red : Color.secondary)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(output?.isMuted == nil)
+                    .accessibilityLabel(output?.isMuted == true ? "Unmute the Mac" : "Mute the Mac")
                     Slider(value: Binding(get: { volume }, set: { engine.setSystemVolume($0) }), in: 0...1)
                         .controlSize(.small)
                         .accessibilityLabel("System volume")
                     Image(systemName: "speaker.wave.3.fill").font(.caption).foregroundStyle(.secondary)
                 }
+                headphoneNotice
                 Divider()
             }
 
@@ -248,8 +263,15 @@ struct MixerView: View {
                 Text("No app is playing audio.")
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: 64)
+            } else if engine.showsMap, engine.permission == .granted {
+                SoundMap(engine: engine, side: mapSide)
             } else {
                 appList
+            }
+
+            if !engine.recentSounds.isEmpty {
+                Divider()
+                recentSounds
             }
 
             if let update = engine.availableUpdate {
@@ -268,6 +290,9 @@ struct MixerView: View {
             Divider()
 
             callSection
+
+            Toggle("Mute the speakers if headphones disconnect", isOn: $engine.mutesWithoutHeadphones)
+                .toggleStyle(.checkbox)
 
             Divider()
 
@@ -315,10 +340,67 @@ struct MixerView: View {
         }
     }
 
+    private var mapSide: CGFloat {
+        let tray = SoundMap.trayHeight(apps: engine.apps.filter { $0.position == nil }.count)
+        return min(max(maxListHeight - tray - 80, 150), 300)
+    }
+
+    @ViewBuilder private var headphoneNotice: some View {
+        if let muted = engine.headphoneMute {
+            Text("Muted because \(muted.headphonesName) disconnected.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var recentSounds: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button { engine.showRecentSounds(engine.shownSounds == nil) } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: engine.shownSounds == nil ? "chevron.right" : "chevron.down")
+                        .font(.caption2).frame(width: 10)
+                    Text("What made that sound?")
+                    Spacer()
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if let shown = engine.shownSounds {
+                ForEach(shown.compactMap { id in engine.recentSounds.first { $0.id == id } }) { sound in
+                    HStack(spacing: 8) {
+                        Group {
+                            if let icon = sound.icon {
+                                Image(nsImage: icon).resizable()
+                            } else {
+                                Image(systemName: "app.dashed").resizable().foregroundStyle(.secondary)
+                            }
+                        }
+                        .frame(width: 16, height: 16)
+                        Text(sound.name).font(.caption).lineLimit(1)
+                        Spacer()
+                        Text(sound.isPlaying ? "Playing now" : sound.started.formatted(date: .omitted, time: .standard))
+                            .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        Button { engine.toggleMute(for: sound.id) } label: {
+                            Image(systemName: sound.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                                .font(.caption).frame(width: 18, height: 16)
+                                .foregroundStyle(sound.isMuted ? Color.red : Color.secondary)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(engine.permission != .granted)
+                        .accessibilityLabel(sound.isMuted ? "Unmute \(sound.name)" : "Mute \(sound.name)")
+                    }
+                }
+            }
+        }
+    }
+
     /// The screen minus everything else in the window, which grows with what is showing, and a margin.
     private var maxListHeight: CGFloat {
         if engine.showsWholeList { return .infinity }
-        var reserved: CGFloat = 290
+        var reserved: CGFloat = 316
+        if !engine.recentSounds.isEmpty { reserved += 42 }
+        reserved += CGFloat(engine.shownSounds?.count ?? 0) * 22
+        if engine.headphoneMute != nil { reserved += 20 }
         reserved += engine.outputLevels.count > 1 ? CGFloat(engine.outputLevels.count) * 22 : 30
         if engine.ducking.isEnabled { reserved += 55 }
         if engine.ducking.isEnabled, engine.ducking.trigger == .callApps { reserved += 65 }
@@ -479,7 +561,7 @@ struct AppRow: View {
 
     private var isCustomized: Bool {
         app.balance != 0 || app.equalizer != Equalizer.flat || app.levelsVolume || app.secondOutputUID != nil
-            || app.soundOutputName != nil
+            || app.soundOutputName != nil || app.position != nil
     }
 
     private var statusText: String {
@@ -632,7 +714,15 @@ struct AppDetails: View {
                 Text("R").font(.caption2).foregroundStyle(.secondary)
             }
             if app.isMono {
-                note("This output is mono right now, so balance has no effect. Bluetooth headphones switch to mono while their microphone is in use.")
+                note("This output is mono right now, so balance and the sound map have no effect. Bluetooth headphones switch to mono while their microphone is in use.")
+            }
+
+            if app.position != nil {
+                HStack {
+                    Text("Placed on the sound map").font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Return to Normal") { engine.setPosition(nil, for: app.id) }.controlSize(.small)
+                }
             }
 
             Toggle("Level loud and quiet parts", isOn: Binding(get: { app.levelsVolume },
@@ -649,7 +739,7 @@ struct AppDetails: View {
                 .font(.caption)
                 .accessibilityLabel("Remember the sound of \(app.name) for each output")
             if let output = app.soundOutputName {
-                note("Volume, balance, leveling and equalizer change with the output. Now adjusting \(output).")
+                note("Volume, balance, leveling, equalizer and place on the sound map change with the output. Now adjusting \(output).")
             }
 
             HStack {

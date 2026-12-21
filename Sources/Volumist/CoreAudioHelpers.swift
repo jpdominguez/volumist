@@ -105,6 +105,22 @@ struct OutputDevice: Identifiable, Equatable {
     let name: String
     var channels = 2
     var isBluetooth = false
+    var isHeadphones = false
+}
+
+/// Only what the device declares. A Bluetooth speaker isn't headphones.
+func areHeadphones(_ device: AudioObjectID) -> Bool {
+    let usbHeadphones: UInt32 = 0x0302 // some devices give the USB terminal type instead of Core Audio's
+    let isHeadphoneStream = readObjectList(device, kAudioDevicePropertyStreams, scope: kAudioObjectPropertyScopeOutput)
+        .contains { stream in
+            let type = readValue(stream, kAudioStreamPropertyTerminalType, as: UInt32(0))
+            return type == kAudioStreamTerminalTypeHeadphones || type == usbHeadphones
+        }
+    if isHeadphoneStream { return true }
+    var addr = address(kAudioDevicePropertyDataSource, scope: kAudioObjectPropertyScopeOutput)
+    var source = UInt32(0)
+    var size = UInt32(MemoryLayout<UInt32>.size)
+    return AudioObjectGetPropertyData(device, &addr, 0, nil, &size, &source) == noErr && source == 0x6864_706E // 'hdpn'
 }
 
 func outputChannelCount(_ device: AudioObjectID) -> Int {
@@ -126,6 +142,7 @@ func outputDevices() -> [OutputDevice] {
               transport != kAudioDeviceTransportTypeAggregate else { return nil }
         return OutputDevice(id: uid, object: object, name: name, channels: outputChannelCount(object),
                             isBluetooth: transport == kAudioDeviceTransportTypeBluetooth
-                                || transport == kAudioDeviceTransportTypeBluetoothLE)
+                                || transport == kAudioDeviceTransportTypeBluetoothLE,
+                            isHeadphones: areHeadphones(object))
     }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
 }
