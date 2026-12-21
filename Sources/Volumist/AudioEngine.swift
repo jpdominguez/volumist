@@ -168,7 +168,9 @@ final class AudioEngine: ObservableObject {
         }
     }
     // Lives here rather than in @State: the Command Line Tools ship without the SwiftUI macro plugin.
-    @Published var launchAtLogin = LaunchAtLogin.isEnabled {
+    // Set in `init`, and not here: even reading it makes macOS open the copy that asked, so the previews
+    // and checks of a build that is later deleted would leave the installed app out of the login.
+    @Published var launchAtLogin: Bool {
         didSet { LaunchAtLogin.set(launchAtLogin) }
     }
 
@@ -314,7 +316,8 @@ final class AudioEngine: ObservableObject {
         groups.values.filter(\.usesMicrophone).map { "\($0.identity.name) (user app: \($0.identity.isUserApp))" }
     }
 
-    init(requestsPermission: Bool = true) {
+    init(requestsPermission: Bool = true, readsLoginItem: Bool = true) {
+        _launchAtLogin = Published(initialValue: readsLoginItem && LaunchAtLogin.isEnabled)
         if let data = UserDefaults.standard.data(forKey: settingsKey),
            let saved = try? JSONDecoder().decode([String: Setting].self, from: data) {
             settings = saved

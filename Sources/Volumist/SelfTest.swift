@@ -77,7 +77,7 @@ enum SelfTest {
         func wait(_ seconds: TimeInterval) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
 
         let savedVolumes = UserDefaults.standard.data(forKey: "volumes")
-        let engine = AudioEngine()
+        let engine = AudioEngine(readsLoginItem: false)
         func state() -> String {
             engine.apps.map { "\($0.name)[\($0.id)] playing=\($0.isPlaying) vol=\($0.volume) mute=\($0.isMuted)" }
                 .joined(separator: " | ")
