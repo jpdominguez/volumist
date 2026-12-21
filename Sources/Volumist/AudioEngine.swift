@@ -326,6 +326,13 @@ final class AudioEngine: ObservableObject {
         }
     }
 
+    func setPreview(outputs: [OutputLevel]) {
+        guard isPreview else { return }
+        outputLevels = outputs
+        outputName = outputs.first(where: \.isCurrent)?.name ?? ""
+        devices = outputs.map { OutputDevice(id: $0.id, object: 0, name: $0.name) }
+    }
+
     func setPreview(updateCheckMessage message: String) {
         guard isPreview else { return }
         updateCheckMessage = message

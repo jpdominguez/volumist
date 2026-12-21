@@ -23,7 +23,8 @@
 </p>
 
 <p align="center">
-  <img src="docs/demo.gif" width="480" alt="Animated demo of Volumist: Spotify and VLC lower themselves when a Zoom call starts, return when it ends, Spotify's balance, leveling and equalizer are adjusted, an output's volume is changed and Spotify is sent to a second output">
+  <a href="https://youtu.be/0TOBuwj5Gzo"><img src="docs/demo.gif" width="800" alt="Animated tour of Volumist: volume, mute and output for each app, lowering the others during calls, leveling, equalizer, balance, two outputs at once, a volume for each output, the sound map, the list of recent sounds and muting the speakers when headphones disconnect"></a>
+  <br><b><a href="https://youtu.be/0TOBuwj5Gzo">▶ Watch the tour on YouTube</a></b>, to pause it or jump to any feature.
   <br><sub>The real interface, animated with sample data.</sub>
 </p>
 

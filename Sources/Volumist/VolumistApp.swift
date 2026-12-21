@@ -20,7 +20,7 @@ enum Entry {
             let arguments = CommandLine.arguments
             MainActor.assumeIsolated {
                 DemoRenderer.render(to: arguments[index + 1],
-                                    keyFrames: arguments.count > index + 2 ? arguments[index + 2] : nil)
+                                    stills: arguments.count > index + 2 ? arguments[index + 2] : nil)
             }
         } else if let index = CommandLine.arguments.firstIndex(of: "--ui-check") {
             MainActor.assumeIsolated { SelfTest.checkExpansion(log: CommandLine.arguments[index + 1]) }
