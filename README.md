@@ -25,6 +25,9 @@
   <a href="https://alternativeto.net/software/volumist/about/?utm_source=badge&utm_medium=referral">
     <img src="docs/alternativeto-badge.svg" width="150" alt="Volumist | AlternativeTo">
   </a>
+  <a href="https://opendmg.app/apps/volumist/">
+    <img src="https://img.shields.io/badge/Available%20on-OpenDMG-1677B8" alt="Volumist available on OpenDMG">
+  </a>
 </p>
 
 <p align="center">
