@@ -17,6 +17,10 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/jpdominguez/volumist/releases"><img src="https://img.shields.io/github/downloads/jpdominguez/volumist/total?label=downloads" alt="Total downloads"></a>
+</p>
+
+<p align="center">
   <a href="https://alternativeto.net/software/volumist/about/?utm_source=badge&utm_medium=referral">
     <img src="docs/alternativeto-badge.svg" width="150" alt="Volumist | AlternativeTo">
   </a>
