@@ -10,6 +10,7 @@
 </p>
 
 <p align="center">
+  <a href="https://jpdominguez.github.io/volumist/">Official website</a> ·
   <a href="https://github.com/jpdominguez/volumist/releases/latest">Download</a> ·
   <a href="#install">Install</a> ·
   <a href="#faq">FAQ</a> ·
