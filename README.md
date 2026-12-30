@@ -28,6 +28,15 @@
 </p>
 
 <p align="center">
+  <a href="https://macmenubar.com/volumist/">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/macmenubar-dark.png">
+      <img src="docs/assets/macmenubar-light.png" width="200" alt="Featured on MacMenuBar">
+    </picture>
+  </a>
+</p>
+
+<p align="center">
   <a href="https://alternativeto.net/software/volumist/about/?utm_source=badge&utm_medium=referral">
     <img src="docs/alternativeto-badge.svg" width="150" alt="Volumist | AlternativeTo">
   </a>
