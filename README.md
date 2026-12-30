@@ -30,6 +30,8 @@
 <p align="center">
   <a href="https://macmenubar.com/volumist/"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/macmenubar-dark.png"><img src="docs/assets/macmenubar-light.png" height="46" alt="Featured on MacMenuBar"></picture></a>
   &nbsp;
+  <a href="https://openmacapps.com/apps/volumist/"><img src="docs/assets/openmacapps.svg" height="46" alt="Listed on OpenMacApps"></a>
+  &nbsp;
   <a href="https://alternativeto.net/software/volumist/about/?utm_source=badge&utm_medium=referral"><img src="docs/alternativeto-badge.svg" height="46" alt="Volumist | AlternativeTo"></a>
 </p>
 
